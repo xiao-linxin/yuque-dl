@@ -24,7 +24,7 @@ const UUID_SUFFIX_RE = /_[A-Za-z0-9_-]{16}$/
 // 团队模式下单个知识库的完整侧边栏序列化大小上限，超过后侧边栏仅保留知识库与分组入口
 const TEAM_BOOK_SIDEBAR_LIMIT = 120 * 1024
 // 生成的 .vitepress/config.mjs 版本标记，旧配置会自动重新生成
-const SERVER_CONFIG_VERSION = 'yuque-dl-server-config-v5'
+const SERVER_CONFIG_VERSION = 'yuque-dl-server-config-v6'
 const SEARCH_THEME_MARKER = 'yuque-dl-search-theme'
 const SEARCH_INDEX_DIR = '_search'
 const CATALOG_DIR = '_catalog'
@@ -162,6 +162,8 @@ ${searchConfig}      sidebar: ${JSON.stringify(sidebar)}
         const originalRender = md.render.bind(md);
         md.render = (src, env) => {
           try {
+                        // 隐藏 yuque-dl --toc 生成的顶部目录块，由右侧语雀风格大纲替代
+            src = src.replace(/^(# [^\\n]+\\r?\\n\\r?\\n)(?:- \\[[^\\]]+\\]\\(#[^)]+\\)\\r?\\n)+\\r?\\n---\\r?\\n+/, '$1')
             let newMd = fixHtmlTags(originalRender(src, env))
             // 过滤畸形链接，避免 VitePress 死链检查中 new URL 抛 Invalid URL 导致整页 500
             if (env && Array.isArray(env.links)) {
