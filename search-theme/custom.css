@@ -93,7 +93,7 @@
 }
 .VPDoc .container {
   display: flex !important;
-  align-items: flex-start;
+  align-items: stretch;
   justify-content: center;
   max-width: 1150px !important;
   margin: 0 auto !important;
@@ -114,6 +114,8 @@
 .VPDoc .aside {
   display: block !important;
   flex: 0 0 250px;
+  align-self: stretch;
+  min-height: 100%;
   width: 250px;
   max-width: 250px;
   margin: 0;
