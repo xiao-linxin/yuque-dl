@@ -180,6 +180,27 @@ yuque-dl server ./download/产研中心/ --port 5173
 - 团队模式下默认关闭本地全文搜索（数据量大），需要时可加 `--search` 开启
 - 使用 `--force` 可强制重新生成 `.vitepress` 配置（配置版本变化时也会自动重建）
 
+### 静态全文搜索（Pagefind）
+
+`server` 支持在团队/单知识库目录中启用静态全文搜索。先构建索引，再启动服务即可自动启用自定义搜索弹窗（无需额外参数）：
+
+```bash
+# 为整个团队/知识库构建索引（默认输出到 <root>/public/_search）
+yuque-dl search-index ./download/产研中心/
+
+# 也可以只索引部分知识库（POC/增量重建时）
+yuque-dl search-index ./download/产研中心/ --books 信息安全,研发项目
+
+# 启动服务，检测到 public/_search/manifest.json 时自动启用搜索
+yuque-dl server ./download/产研中心/ --port 5173
+```
+
+- 搜索索引为纯静态文件（`pagefind/`、`quick-nav.json`、`text/`），本地 dev 与后续静态托管（OSS/COS+CDN）均可直接使用
+- 中文检索使用自建 bigram 切词（索引端与查询端规则一致），支持精确短语匹配与关键词拆分回退
+- 弹窗交互对齐语雀：`Ctrl+J` / `Ctrl+K` 打开，空查询显示知识库列表与最近更新，输入关键词显示标题/摘要高亮、知识库与分组路径、更新时间，支持知识库范围过滤、`>` 命令模式、键盘上下选择/回车跳转
+- 索引数据位于 `public/_search/`，Vite 开发监听已忽略该目录，避免大量索引文件拖慢服务
+- 静态部署时 VitePress 构建会自动把 `public/` 拷贝到产物目录，索引随站点一起发布；注意索引片段包含正文摘要，需与站点使用同一套访问鉴权
+
 ## Feature
 
 - [x] 支持下载中断继续

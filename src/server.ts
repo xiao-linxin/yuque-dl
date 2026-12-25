@@ -1,4 +1,4 @@
-import { mkdir, writeFile, readFile, readdir, access, copyFile } from 'node:fs/promises'
+import { mkdir, writeFile, readFile, readdir, access, copyFile, rm } from 'node:fs/promises'
 import { dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createServer } from 'vitepress'
@@ -24,7 +24,9 @@ const UUID_SUFFIX_RE = /_[A-Za-z0-9_-]{16}$/
 // 团队模式下单个知识库的完整侧边栏序列化大小上限，超过后侧边栏仅保留知识库与分组入口
 const TEAM_BOOK_SIDEBAR_LIMIT = 120 * 1024
 // 生成的 .vitepress/config.mjs 版本标记，旧配置会自动重新生成
-const SERVER_CONFIG_VERSION = 'yuque-dl-server-config-v2'
+const SERVER_CONFIG_VERSION = 'yuque-dl-server-config-v4'
+const SEARCH_THEME_MARKER = 'yuque-dl-search-theme'
+const SEARCH_INDEX_DIR = '_search'
 
 export async function runServer(root: string, options: IServerCliOptions) {
   const rootPath = resolve(root)
@@ -33,14 +35,17 @@ export async function runServer(root: string, options: IServerCliOptions) {
   }
   const vitepressPath = join(rootPath, '/.vitepress')
   const configPath = join(vitepressPath, '/config.mjs')
-  // 不存在.vitepress、配置版本过期 或者 强制重新生成.vitepress时
+  const hasSearchIndex = await fileExists(join(rootPath, 'public', SEARCH_INDEX_DIR, 'manifest.json'))
+  const configSignature = getConfigSignature(hasSearchIndex)
+  // 不存在.vitepress、配置版本/搜索模式变化 或者 强制重新生成.vitepress时
   if (
     !existsSync(vitepressPath) ||
     options.force ||
-    !await isCurrentServerConfig(configPath)
+    !await isCurrentServerConfig(configPath, configSignature)
   ) {
-    await createVitePressConfig(rootPath, options)
+    await createVitePressConfig(rootPath, options, hasSearchIndex)
   }
+  await setupSearchTheme(rootPath, hasSearchIndex)
   const createDevServer = async () => {
     const server = await createServer(root, {
       host: options.host,
@@ -68,7 +73,11 @@ export async function runServer(root: string, options: IServerCliOptions) {
   })
 }
 
-async function createVitePressConfig(root: string, options: IServerCliOptions) {
+function getConfigSignature(hasSearchIndex: boolean) {
+  return `${SERVER_CONFIG_VERSION}${hasSearchIndex ? '-custom-search' : ''}`
+}
+
+async function createVitePressConfig(root: string, options: IServerCliOptions, hasSearchIndex: boolean) {
   const bookName = root.split(sep).filter(Boolean).at(-1) || 'yuque-dl'
   const vitepressPath = join(root, '/.vitepress')
   await mkdir(vitepressPath, {recursive: true})
@@ -92,22 +101,32 @@ async function createVitePressConfig(root: string, options: IServerCliOptions) {
     setSidebarIndex(summaryList, sidebar)
     sortSidebar(sidebar)
   }
+  // 存在自定义静态搜索索引时，关闭 VitePress 内置 local search，由自定义搜索弹窗接管
+  if (hasSearchIndex) {
+    enableSearch = false
+  }
+  const configSignature = getConfigSignature(hasSearchIndex)
   const searchConfig = enableSearch
     ? `      search: {\n        provider: 'local'\n      },\n`
     : ''
 
   const config = `
-  // ${SERVER_CONFIG_VERSION}
+  // ${configSignature}
   import {fixHtmlTags} from './bundle.mjs'
   export default {
     title: ${JSON.stringify(title)},
-    srcExclude: ${JSON.stringify(['**/img/**', '**/attachments/**'])},
+    srcExclude: ${JSON.stringify(['**/img/**', '**/attachments/**', '**/public/**'])},
     themeConfig: {
 ${searchConfig}      sidebar: ${JSON.stringify(sidebar)}
     },
     vite: {
       optimizeDeps: {
         include: []
+      },
+      server: {
+        watch: {
+          ignored: ['**/public/_search/**', '**/img/**', '**/attachments/**']
+        }
       }
     },
     markdown: {
@@ -145,10 +164,33 @@ ${searchConfig}      sidebar: ${JSON.stringify(sidebar)}
   await writeFile(vitePressConfig, config)
 }
 
-async function isCurrentServerConfig(configPath: string) {
+async function isCurrentServerConfig(configPath: string, signature: string) {
   if (!await fileExists(configPath)) return false
   const content = await readFile(configPath, 'utf8')
-  return content.includes(SERVER_CONFIG_VERSION)
+  return content.includes(`// ${signature}`)
+}
+
+// 有搜索索引时把自定义搜索主题复制到 .vitepress/theme；没有时清理此前生成的主题
+async function setupSearchTheme(root: string, enabled: boolean) {
+  const themeDir = join(root, '.vitepress', 'theme')
+  const entryPath = join(themeDir, 'index.js')
+  if (!enabled) {
+    if (await fileExists(entryPath)) {
+      const entry = await readFile(entryPath, 'utf8')
+      if (entry.includes(SEARCH_THEME_MARKER)) {
+        await rm(themeDir, { recursive: true, force: true })
+      }
+    }
+    return
+  }
+  const __dirname = dirname(fileURLToPath(import.meta.url))
+  const sourceDir = join(__dirname, '../../search-theme')
+  await mkdir(themeDir, { recursive: true })
+  const files = await readdir(sourceDir, { withFileTypes: true })
+  for (const file of files) {
+    if (!file.isFile()) continue
+    await copyFile(join(sourceDir, file.name), join(themeDir, file.name))
+  }
 }
 
 async function fileExists(filename: string) {

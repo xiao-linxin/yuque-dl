@@ -50,6 +50,13 @@ export interface IServerCliOptions {
   search?: boolean
 }
 
+export interface ISearchIndexCliOptions {
+  /** 仅索引指定知识库目录，逗号分隔 */
+  books?: string
+  /** 索引输出目录（相对于 root，默认 public/_search） */
+  outDir?: string
+}
+
 export interface ISidebarItemDir {
   text: string,
   index?: number,

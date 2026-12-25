@@ -6,8 +6,9 @@ import semver from 'semver'
 import { downloadDocsFromUrls, downloadBooksFromUrls, downloadUserBooks, main } from './index'
 import { logger } from './utils'
 import { runServer } from './server'
+import { runSearchIndex } from './searchIndex'
 
-import type { CACHelpSection, ICliOptions, IServerCliOptions } from './types'
+import type { CACHelpSection, ICliOptions, ISearchIndexCliOptions, IServerCliOptions } from './types'
 
 const cli = cac('yuque-dl')
 
@@ -137,6 +138,19 @@ cli
   .action(async (serverPath: string, options: IServerCliOptions) => {
     try {
       await runServer(serverPath, options)
+    } catch (err) {
+      logger.error(err.message || 'unknown exception')
+      process.exit(1)
+    }
+  })
+
+cli
+  .command('search-index <root>', '为导出的知识库/团队目录构建静态搜索索引(Pagefind)')
+  .option('--books <books>', '仅索引指定知识库目录，逗号分隔(如 信息安全,研发项目)')
+  .option('--outDir <dir>', '索引输出目录(相对于 root，默认 public/_search)')
+  .action(async (root: string, options: ISearchIndexCliOptions) => {
+    try {
+      await runSearchIndex(root, options)
     } catch (err) {
       logger.error(err.message || 'unknown exception')
       process.exit(1)
