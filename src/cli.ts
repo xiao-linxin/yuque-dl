@@ -128,6 +128,12 @@ cli
   .option('--force', '强制重新生成.vitepress', {
     default: false,
   })
+  .option('--team', '以团队(多知识库)模式启动，根目录下包含多个知识库子目录；根目录含团队索引时也会自动识别', {
+    default: false,
+  })
+  .option('--search', '团队模式下启用本地全文搜索(数据量大，默认关闭)', {
+    default: false,
+  })
   .action(async (serverPath: string, options: IServerCliOptions) => {
     try {
       await runServer(serverPath, options)

@@ -1,4 +1,4 @@
-import { mkdir, writeFile, readFile, readdir, stat, access, copyFile } from 'node:fs/promises'
+import { mkdir, writeFile, readFile, readdir, access, copyFile } from 'node:fs/promises'
 import { dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createServer } from 'vitepress'
@@ -8,14 +8,39 @@ import { existsSync } from 'node:fs'
 
 let restartPromise: Promise<void> | undefined
 
+// 服务端生成侧边栏时需要忽略的目录/文件
+const IGNORED_ENTRIES = new Set([
+  '.vitepress',
+  '.git',
+  'node_modules',
+  'img',
+  'attachments',
+  'index.md',
+  'progress.json',
+  'large-attachments.jsonl',
+])
+// yuque-dl 导出项名称格式为 <标题>_<16位uuid>
+const UUID_SUFFIX_RE = /_[A-Za-z0-9_-]{16}$/
+// 团队模式下单个知识库的完整侧边栏序列化大小上限，超过后侧边栏仅保留知识库与分组入口
+const TEAM_BOOK_SIDEBAR_LIMIT = 120 * 1024
+// 生成的 .vitepress/config.mjs 版本标记，旧配置会自动重新生成
+const SERVER_CONFIG_VERSION = 'yuque-dl-server-config-v2'
+
 export async function runServer(root: string, options: IServerCliOptions) {
   const rootPath = resolve(root)
   if (!await fileExists(rootPath)) {
     throw new Error('server root not found')
   }
   const vitepressPath = join(rootPath, '/.vitepress')
-  // 不存在.vitepress 或者 强制重新生成.vitepress时
-  if (!existsSync(vitepressPath) || options.force) await createVitePressConfig(rootPath)
+  const configPath = join(vitepressPath, '/config.mjs')
+  // 不存在.vitepress、配置版本过期 或者 强制重新生成.vitepress时
+  if (
+    !existsSync(vitepressPath) ||
+    options.force ||
+    !await isCurrentServerConfig(configPath)
+  ) {
+    await createVitePressConfig(rootPath, options)
+  }
   const createDevServer = async () => {
     const server = await createServer(root, {
       host: options.host,
@@ -43,7 +68,7 @@ export async function runServer(root: string, options: IServerCliOptions) {
   })
 }
 
-async function createVitePressConfig(root: string) {
+async function createVitePressConfig(root: string, options: IServerCliOptions) {
   const bookName = root.split(sep).filter(Boolean).at(-1) || 'yuque-dl'
   const vitepressPath = join(root, '/.vitepress')
   await mkdir(vitepressPath, {recursive: true})
@@ -53,22 +78,32 @@ async function createVitePressConfig(root: string) {
   const vitePressServerLib = join(vitepressPath, 'bundle.mjs')
   await copyFile(serverLibPath, vitePressServerLib)
   const vitePressConfig = join(vitepressPath, 'config.mjs')
-  const sidebar = await createSidebarMulti(root)
-  // 根据summry排序 vitepress侧边栏
-  const summaryStr = await readFile(resolve(root, 'index.md'), 'utf8')
-  const summaryList = summaryStr.split('\n')
-  setSidebarIndex(summaryList, sidebar)
-  sortSidebar(sidebar)
+  const title = await getTitleFromFile(join(root, 'index.md')) || bookName
+  const teamMode = Boolean(options.team) || await isTeamRoot(root)
+  let sidebar: ISidebarItem[] | Record<string, ISidebarItem[]>
+  let enableSearch = true
+  if (teamMode) {
+    sidebar = await createTeamSidebar(root)
+    enableSearch = Boolean(options.search)
+  } else {
+    sidebar = await createSidebarMulti(root)
+    // 根据summry排序 vitepress侧边栏
+    const summaryList = await readSummaryLines(join(root, 'index.md'))
+    setSidebarIndex(summaryList, sidebar)
+    sortSidebar(sidebar)
+  }
+  const searchConfig = enableSearch
+    ? `      search: {\n        provider: 'local'\n      },\n`
+    : ''
 
   const config = `
+  // ${SERVER_CONFIG_VERSION}
   import {fixHtmlTags} from './bundle.mjs'
   export default {
-    title: "${bookName}",
+    title: ${JSON.stringify(title)},
+    srcExclude: ${JSON.stringify(['**/img/**', '**/attachments/**'])},
     themeConfig: {
-      search: {
-        provider: 'local'
-      },
-      sidebar: ${JSON.stringify(sidebar)}
+${searchConfig}      sidebar: ${JSON.stringify(sidebar)}
     },
     vite: {
       optimizeDeps: {
@@ -84,6 +119,17 @@ async function createVitePressConfig(root: string) {
         md.render = (src, env) => {
           try {
             let newMd = fixHtmlTags(originalRender(src, env))
+            // 过滤畸形链接，避免 VitePress 死链检查中 new URL 抛 Invalid URL 导致整页 500
+            if (env && Array.isArray(env.links)) {
+              env.links = env.links.filter((link) => {
+                try {
+                  new URL(link, 'http://a.com')
+                  return true
+                } catch {
+                  return false
+                }
+              })
+            }
             newMd = newMd.replace('<html><head></head><body>', '')
             newMd = newMd.replace('</body></html>', '')
             return newMd
@@ -99,6 +145,12 @@ async function createVitePressConfig(root: string) {
   await writeFile(vitePressConfig, config)
 }
 
+async function isCurrentServerConfig(configPath: string) {
+  if (!await fileExists(configPath)) return false
+  const content = await readFile(configPath, 'utf8')
+  return content.includes(SERVER_CONFIG_VERSION)
+}
+
 async function fileExists(filename: string) {
   try {
     await access(filename)
@@ -112,27 +164,109 @@ async function fileExists(filename: string) {
   }
 }
 
+async function readSummaryLines(filePath: string): Promise<string[]> {
+  if (!await fileExists(filePath)) return []
+  const summaryStr = await readFile(filePath, 'utf8')
+  return summaryStr.split(/\r?\n/)
+}
+
+// 判断根目录是否为“团队模式”：根目录无 progress.json，且根索引是团队汇总索引（或由 --team 强制指定）
+async function isTeamRoot(root: string): Promise<boolean> {
+  if (await fileExists(join(root, 'progress.json'))) return false
+  const summaryList = await readSummaryLines(join(root, 'index.md'))
+  if (summaryList.length === 0) return false
+  const isTeamSummary = summaryList.some(line =>
+    line.includes('语雀团队空间') || /^##\s+知识库\s*$/.test(line.trim())
+  )
+  if (!isTeamSummary) return false
+  const entries = await readdir(root, { withFileTypes: true })
+  for (const entry of entries) {
+    if (!entry.isDirectory() || isIgnoredEntry(entry.name)) continue
+    if (await fileExists(join(root, entry.name, 'index.md'))) return true
+  }
+  return false
+}
+
+function isIgnoredEntry(name: string) {
+  return IGNORED_ENTRIES.has(name) || name.startsWith('.')
+}
+
+// 仅移除末尾的 _<uuid>，保留标题中本身包含的下划线
+function stripPathUUID(itemName: string) {
+  return itemName.replace(UUID_SUFFIX_RE, '')
+}
+
+function toDirLink(segments: string[]) {
+  return '/' + segments.map(segment => encodeURIComponent(segment)).join('/') + '/'
+}
+
+function toDocLink(segments: string[]) {
+  const dirs = segments.slice(0, -1).map(segment => encodeURIComponent(segment))
+  const fileName = segments[segments.length - 1].replace(/\.(md|MD)$/, '')
+  return '/' + [...dirs, `${encodeURIComponent(fileName)}.html`].join('/')
+}
+
+// 团队模式：侧边栏按路径前缀切分为多个知识库侧边栏，根路径展示知识库列表
+async function createTeamSidebar(root: string): Promise<Record<string, ISidebarItem[]>> {
+  const multiSidebar: Record<string, ISidebarItem[]> = {}
+  const entries = await readdir(root, { withFileTypes: true })
+  const teamSummary = await readSummaryLines(join(root, 'index.md'))
+  const teamSidebar: ISidebarItem[] = []
+  for (const entry of entries) {
+    if (!entry.isDirectory() || isIgnoredEntry(entry.name)) continue
+    const bookDir = entry.name
+    const bookRoot = join(root, bookDir)
+    if (!await fileExists(join(bookRoot, 'index.md'))) continue
+    const bookTitle = await getTitleFromFile(join(bookRoot, 'index.md')) || stripPathUUID(bookDir)
+    const bookLink = toDirLink([bookDir])
+    const bookSummary = await readSummaryLines(join(bookRoot, 'index.md'))
+
+    let bookSidebar: ISidebarItem[] = [
+      { text: bookTitle, link: bookLink },
+      ...await createSideBarItems(root, [bookDir])
+    ]
+    setSidebarIndex(bookSummary, bookSidebar)
+    sortSidebar(bookSidebar)
+    if (JSON.stringify(bookSidebar).length > TEAM_BOOK_SIDEBAR_LIMIT) {
+      // 大型知识库：侧边栏只保留知识库与分组入口，具体文档通过各分组 index.md 访问
+      bookSidebar = [
+        { text: bookTitle, link: bookLink },
+        ...await createSideBarItems(root, [bookDir], true)
+      ]
+      setSidebarIndex(bookSummary, bookSidebar)
+      sortSidebar(bookSidebar)
+    }
+    multiSidebar[`/${bookDir}/`] = bookSidebar
+    teamSidebar.push({ text: bookTitle, link: bookLink })
+  }
+  setSidebarIndex(teamSummary, teamSidebar)
+  sortSidebar(teamSidebar)
+  multiSidebar['/'] = teamSidebar
+  return multiSidebar
+}
+
 async function createSidebarMulti (path: string): Promise<ISidebarItem[]> {
-  const data = [] as any
-  const ignoreList = ['.vitepress', 'img', 'index.md', 'progress.json', 'attachments']
-  let dirList = await readdir(path)
-  dirList = dirList.filter(item => !ignoreList.includes(item))
-  for (const n of dirList) {
-    const dirPath = join(path, n)
-    const statRes = await stat(dirPath)
-    if (statRes.isDirectory()) {
-      const isHasIndex = await fileExists(join(dirPath,'index.md'))
+  const data = [] as ISidebarItem[]
+  const entries = await readdir(path, { withFileTypes: true })
+  for (const entry of entries) {
+    const n = entry.name
+    if (isIgnoredEntry(n)) continue
+    if (entry.isDirectory()) {
+      const isHasIndex = await fileExists(join(path, n, 'index.md'))
+      const items = await createSideBarItems(path, [n])
+      if (!isHasIndex && items.length === 0) continue
       const item: any = {
-        text: removePathUUID(n),
+        text: stripPathUUID(n),
         collapsed: true,
-        items: await createSideBarItems(path, n)
+        items
       }
-      if (isHasIndex) item.link = `/${n}/`
+      if (isHasIndex) item.link = toDirLink([n])
       data.push(item)
     } else {
+      if (!/\.(md|MD)$/.test(n) || /^-.*\.(md|MD)$/.test(n)) continue
       data.push({
-        text: removePathUUID(n.slice(0, n.lastIndexOf('.'))),
-        link: `/${n}`
+        text: stripPathUUID(n.replace(/\.(md|MD)$/, '')),
+        link: toDocLink([n])
       })
     }
   }
@@ -152,16 +286,19 @@ function setSidebarIndex(summaryList: string[], sidebar: ISidebarItem[]) {
 }
 
 function sortSidebar(sidebar: ISidebarItem[]) {
-  if (sidebar.length <=1) return
+  if (sidebar.length <= 1) return
   sidebar.forEach((item) => {
-    if ('items' in item) {
+    if ('items' in item && item.items) {
       sortSidebar(item.items)
     }
   })
-  sidebar.sort((item, nexItem) => {
-    if (!item.index || !nexItem.index) return 0
-    return item.index > nexItem.index ? 1 : -1
-  })
+  // 索引中出现的条目按索引顺序排前，未出现的保持原有目录顺序排在后面
+  const getRank = (item: ISidebarItem) => {
+    return typeof item.index === 'number' && item.index >= 0
+      ? item.index
+      : Number.MAX_SAFE_INTEGER
+  }
+  sidebar.sort((item, nexItem) => getRank(item) - getRank(nexItem))
 }
 
 // 尝试从一个md文件中读取标题，读取到第一个 ‘# 标题内容’ 的时候返回这一行
@@ -189,52 +326,52 @@ export async function getTitleFromFile (realFileName: string): Promise<string | 
   return undefined
 }
 
+// segments 为相对 root 的路径片段(含当前目录)，groupsOnly 时只保留含 index.md 的分组入口
 async function createSideBarItems (
-  targetPath: string,
-  ...reset: string[]
-) {
-  const collapsed = false
-  const node = await readdir(join(targetPath, ...reset))
-
-  const result = []
-  for (const fname of node) {
-    const curPath = join(targetPath, ...reset, fname)
-    const statRes = await stat(curPath)
-    if (statRes.isDirectory()) {
-      const items = await createSideBarItems(join(targetPath), ...reset, fname)
-      if (items.length > 0) {
-        const sidebarItem: any = {
-          text: removePathUUID(fname),
-          items
-        }
-        // vitePress sidebar option collapsed
-        sidebarItem.collapsed = collapsed
-        const isHasIndex = await fileExists(join(curPath, 'index.md'))
-        if (isHasIndex) {
-          sidebarItem.link = '/' + [...reset, fname].map(decodeURIComponent).join('/') + '/'
-        }
-        result.push(sidebarItem)
+  root: string,
+  segments: string[],
+  groupsOnly = false
+): Promise<ISidebarItem[]> {
+  const dirPath = join(root, ...segments)
+  const node = await readdir(dirPath, { withFileTypes: true })
+  const result: ISidebarItem[] = []
+  for (const entry of node) {
+    const fname = entry.name
+    if (isIgnoredEntry(fname)) continue
+    const curPath = join(dirPath, fname)
+    if (entry.isDirectory()) {
+      const childSegments = [...segments, fname]
+      const items = await createSideBarItems(root, childSegments, groupsOnly)
+      const isHasIndex = await fileExists(join(curPath, 'index.md'))
+      if (items.length === 0 && !isHasIndex) continue
+      const sidebarItem: any = {
+        text: stripPathUUID(fname),
+        items
       }
+      // vitePress sidebar option collapsed
+      sidebarItem.collapsed = true
+      if (isHasIndex) {
+        sidebarItem.link = toDirLink(childSegments)
+      }
+      result.push(sidebarItem)
     } else {
+      if (groupsOnly) continue
       // is filed
       if (
         fname === 'index.md' ||
+        fname === 'index.MD' ||
         /^-.*\.(md|MD)$/.test(fname) ||
-        !fname.endsWith('.md')
+        !/\.(md|MD)$/.test(fname)
       ) {
         continue
       }
-      const fileName = fname.replace(/\.md$/, '')
+      const fileName = fname.replace(/\.(md|MD)$/, '')
       const item = {
-        text: removePathUUID(fileName),
-        link: '/' + [...reset.map(decodeURIComponent), `${encodeURI(fileName)}.html`].join('/')
+        text: stripPathUUID(fileName),
+        link: toDocLink([...segments, fname])
       }
       result.push(item)
     }
   }
   return result
-}
-
-function removePathUUID(itemName: string) {
-  return itemName.replace(/_.*?$/g, '')
 }

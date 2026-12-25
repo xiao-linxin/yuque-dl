@@ -44,6 +44,10 @@ export interface IServerCliOptions {
   host: boolean | string
   port: number
   force: boolean
+  /** 强制以团队(多知识库)模式启动 */
+  team?: boolean
+  /** 团队模式下启用本地全文搜索(默认关闭) */
+  search?: boolean
 }
 
 export interface ISidebarItemDir {
