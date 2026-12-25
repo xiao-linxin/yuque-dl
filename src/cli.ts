@@ -54,6 +54,15 @@ function addCommonOption(cliCommand: Command): Command {
   .option('--hideFooter', '是否禁用页脚显示[更新时间、原文地址...]', {
     default: false
   })
+  .option('--catalog-node <uuid>', '只下载指定目录节点(TOC uuid)及其子文档；也支持直接传带 catalog_node 参数的URL')
+  .option('--maxAttachmentSize <mb>', '单个附件/音视频超过该大小(MB)时只标记不下载，0 表示不限制', {
+    default: 20
+  })
+  .option('--outputSubdir <subdir>', '指定导出子目录(相对于知识库根目录，可含/多级目录)，用于分片导出并保持目录层级')
+  .option('--ignoreResourceErrors', '忽略图片/附件/音视频下载失败，保留远程链接并继续记录文档成功', {
+    default: false
+  })
+  .option('--docShard <i/N>', '分片导出：按顶层节点子树均衡切分为 N 片，仅导出第 i 片（从 0 开始）')
 }
 
 const mainCommand = cli.command('<url>', '语雀知识库url')

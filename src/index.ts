@@ -3,6 +3,8 @@ import path from 'node:path'
 import Summary from './parse/Summary'
 import { getDocInfoFromUrl, getKnowledgeBaseInfo, getUserBooks, verifyPublicPassword } from './api'
 import { fixPath } from './parse/fix'
+import { extractCatalogNodeFromUrl, filterTocByCatalogNode, filterTocByShard } from './parse/catalog'
+import { initLargeAttachmentTracker } from './utils/largeAttachment'
 import { ProgressBar, colorize, isValidUrl, logger } from './utils'
 import { downloadArticleList } from './download/list'
 
@@ -29,7 +31,7 @@ export async function main(url: string, options: ICliOptions) {
 
   const {
     bookId,
-    tocList,
+    tocList: rawTocList,
     bookName,
     bookDesc,
     bookSlug,
@@ -40,10 +42,42 @@ export async function main(url: string, options: ICliOptions) {
     key: options.key
   })
   if (!bookId) throw new Error('No found book id')
-  if (!tocList || tocList.length === 0) throw new Error('No found toc list')
-  const bookPath = path.resolve(options.distDir, bookName ? fixPath(bookName) : String(bookId))
+  if (!rawTocList || rawTocList.length === 0) throw new Error('No found toc list')
+
+  let tocList = rawTocList
+  let bookPath = path.resolve(options.distDir, bookName ? fixPath(bookName) : String(bookId))
+  let summaryBookName = bookName
+  const catalogNodeId = options.catalogNode || extractCatalogNodeFromUrl(url)
+  if (catalogNodeId) {
+    const catalogResult = filterTocByCatalogNode(rawTocList, catalogNodeId)
+    if (!catalogResult.root) {
+      throw new Error(`未找到目录节点: ${catalogNodeId}`)
+    }
+    if (catalogResult.tocList.length === 0) {
+      throw new Error(`目录节点下没有可下载的文档: ${catalogResult.root.title || catalogNodeId}`)
+    }
+    tocList = catalogResult.tocList
+    const groupName = catalogResult.root.title || catalogNodeId
+    if (!options.outputSubdir) {
+      bookPath = path.join(bookPath, `${fixPath(groupName)}_${fixPath(catalogResult.root.uuid)}`)
+    }
+    summaryBookName = `${bookName} / ${groupName}`
+    logger.info(`已限定目录节点: ${groupName}（${tocList.length} 项）`)
+  }
+  if (options.docShard) {
+    const before = tocList.length
+    tocList = filterTocByShard(tocList, options.docShard)
+    if (tocList.length === 0) throw new Error(`分片 ${options.docShard} 没有可导出的内容`)
+    logger.info(`分片 ${options.docShard}: 选中 ${tocList.length}/${before} 项`)
+  }
+  const subdir = (options.outputSubdir || '').replace(/\\/g, '/').split('/').filter(Boolean)
+  if (subdir.length > 0) {
+    bookPath = path.join(bookPath, ...subdir)
+    summaryBookName = `${bookName} / ${subdir.join(' / ')}`
+  }
 
   await mkdir(bookPath, {recursive: true})
+  initLargeAttachmentTracker(bookPath, options.maxAttachmentSize ?? 20)
 
   const total = tocList.length
   const progressBar = new ProgressBar(bookPath, total, options.incremental)
@@ -85,7 +119,7 @@ export async function main(url: string, options: ICliOptions) {
   // 生成目录
   const summary = new Summary({
     bookPath,
-    bookName,
+    bookName: summaryBookName,
     bookDesc,
     uuidMap
   })
@@ -202,6 +236,7 @@ export async function downloadDocsFromUrls(urls: string[], options: ICliOptions)
   const total = urlArray.length
   const distPath = path.resolve(options.distDir)
   await mkdir(distPath, { recursive: true })
+  initLargeAttachmentTracker(distPath, options.maxAttachmentSize ?? 20)
 
   const progressBar = new ProgressBar(distPath, total, false, true)
   await progressBar.init()

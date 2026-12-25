@@ -7,6 +7,7 @@ import axios from 'axios'
 import { genCommonOptions } from '../api'
 import { getAst, getLinkList, ILinkItem, toMd } from '../parse/ast'
 import { downloadFile } from './common'
+import { recordLargeAttachment, formatFileSize, isLargeAttachment } from '../utils/largeAttachment'
 import type { Video } from '../types/Video'
 
 
@@ -17,6 +18,8 @@ export async function downloadVideo(params: Video.IDownloadVideo) {
     savePath,
     attachmentsDir,
     articleTitle,
+    docPath,
+    docUrl,
     token,
     key,
     ignoreAttachments
@@ -87,31 +90,63 @@ export async function downloadVideo(params: Video.IDownloadVideo) {
     // markdown数据中的 视频
     if (videoLinkList.length > 0) {
       const realVideoList = await getRealVideoInfo(videoLinkList, params, attachmentsDirPath)
-      const promiseList = realVideoList.map((item) => {
-        const dlFileParams = {
-          fileUrl: item.videoInfo.video,
-          savePath: item.currentFilePath,
-          token,
-          key,
-          fileName: item.videoInfo.name
+      const toDownloadList: typeof realVideoList = []
+      const skippedList: typeof realVideoList = []
+      realVideoList.forEach(item => {
+        const size = (item.videoInfo as any).size
+        if (isLargeAttachment(size)) {
+          skippedList.push(item)
+        } else {
+          toDownloadList.push(item)
         }
-        return downloadFile(dlFileParams)
       })
-      const downloadFileInfo = await Promise.all(promiseList)
+      skippedList.forEach(item => {
+        const size = (item.videoInfo as any).size as number
+        const sizeText = formatFileSize(size)
+        item.astNode.node.children = [
+          {
+            'type': 'text',
+            'value': `音视频附件: ${item.videoInfo.name}（大文件 ${sizeText}，暂未下载）`,
+          }
+        ]
+        recordLargeAttachment({
+          kind: 'video',
+          docPath,
+          docTitle: articleTitle,
+          docUrl,
+          fileName: item.fileName,
+          size,
+          sizeText,
+          url: item.astNode.node.url
+        })
+      })
+      if (toDownloadList.length > 0) {
+        const promiseList = toDownloadList.map((item) => {
+          const dlFileParams = {
+            fileUrl: item.videoInfo.video,
+            savePath: item.currentFilePath,
+            token,
+            key,
+            fileName: item.videoInfo.name
+          }
+          return downloadFile(dlFileParams)
+        })
+        const downloadFileInfo = await Promise.all(promiseList)
 
-      downloadFileInfo.forEach(info => {
-        const replaceInfo = realVideoList.find(item => item.videoInfo.video === info.fileUrl)
-        if (replaceInfo) {
-          // TODO: 这里直接更改了ast 还需考虑
-          replaceInfo.astNode.node.url = `${attachmentsDir}${path.sep}${replaceInfo.fileName}`
-          replaceInfo.astNode.node.children = [
-            {
-              'type': 'text',
-              'value': `音视频附件: ${replaceInfo.videoInfo.name}`,
-            }
-          ]
-        }
-      })
+        downloadFileInfo.forEach(info => {
+          const replaceInfo = toDownloadList.find(item => item.videoInfo.video === info.fileUrl)
+          if (replaceInfo) {
+            // TODO: 这里直接更改了ast 还需考虑
+            replaceInfo.astNode.node.url = `${attachmentsDir}${path.sep}${replaceInfo.fileName}`
+            replaceInfo.astNode.node.children = [
+              {
+                'type': 'text',
+                'value': `音视频附件: ${replaceInfo.videoInfo.name}`,
+              }
+            ]
+          }
+        })
+      }
       resMdData = toMd(astTree)
     }
 
@@ -123,8 +158,35 @@ export async function downloadVideo(params: Video.IDownloadVideo) {
         ...realAudioList,
         ...realVideoList
       ]
+      const toDownloadList = allList.filter(item => !isLargeAttachment((item.videoInfo as any).fileSize ?? (item.videoInfo as any).size))
+      const skippedList = allList.filter(item => isLargeAttachment((item.videoInfo as any).fileSize ?? (item.videoInfo as any).size))
 
-      const promiseList = allList.map(async (item) => {
+      skippedList.forEach(item => {
+        const fileName = item.type === 'audio' ? item.videoInfo.fileName : item.videoInfo.name
+        const size = ((item.videoInfo as any).fileSize ?? (item.videoInfo as any).size) as number
+        const sizeText = formatFileSize(size)
+        const astLinkNode = linkList.find(link => new RegExp(`#${item.videoInfo.id}`,'gm').test(link.node.url))
+        if (astLinkNode) {
+          astLinkNode.node.children = [
+            {
+              'type': 'text',
+              'value': `${item.type === 'audio' ? '音频' : '视频'}附件: ${fileName}（大文件 ${sizeText}，暂未下载）`,
+            }
+          ]
+        }
+        recordLargeAttachment({
+          kind: item.type,
+          docPath,
+          docTitle: articleTitle,
+          docUrl,
+          fileName,
+          size,
+          sizeText,
+          url: astLinkNode ? astLinkNode.node.url : item.currentFilePath
+        })
+      })
+
+      const promiseList = toDownloadList.map(async (item) => {
         const fileName =  item.type === 'audio' ? item.videoInfo.fileName :  item.videoInfo.name
         const dlFileParams = {
           fileUrl: item.type === 'audio' ? item.videoInfo.audio : item.videoInfo.video,
@@ -183,7 +245,8 @@ function perParseVideoInfo(url: string) {
     const data = JSON.parse(dataStr)
     return {
       name: data?.name as string || '',
-      videoId: data?.videoId as string || ''
+      videoId: data?.videoId as string || '',
+      size: typeof data?.size === 'number' ? data.size as number : undefined
     }
   } catch (e) {
     return false

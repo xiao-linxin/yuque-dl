@@ -5,6 +5,8 @@ export declare namespace Video {
     savePath: string
     attachmentsDir: string
     articleTitle: string
+    docPath?: string
+    docUrl?: string
     token?: string
     key?: string
     ignoreAttachments:  boolean | string

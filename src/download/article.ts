@@ -19,7 +19,7 @@ import { downloadVideo } from './video'
 /** 下载单篇文章 */
 export async function downloadArticle(params: DownloadArticleParams): Promise<DownloadArticleRes> {
   const { articleInfo, progressBar, options, progressItem, oldProgressItem } = params
-  const { token, key, convertMarkdownVideoLinks, hideFooter, ignoreImg, ignoreAttachments } = options
+  const { token, key, convertMarkdownVideoLinks, hideFooter, ignoreImg, ignoreAttachments, ignoreResourceErrors } = options
   const {
     bookId,
     itemUrl,
@@ -116,9 +116,12 @@ export async function downloadArticle(params: DownloadArticleParams): Promise<Do
       console.log('')
       const resData = await downloadAttachments({
         mdData,
+        htmlData,
         savePath,
         attachmentsDir: `./attachments/${fixPath(uuid)}`,
         articleTitle,
+        docPath: progressItem.path,
+        docUrl: articleUrl,
         token,
         key,
         ignoreAttachments
@@ -143,6 +146,8 @@ export async function downloadArticle(params: DownloadArticleParams): Promise<Do
         savePath,
         attachmentsDir: `./attachments/${fixPath(uuid)}`,
         articleTitle,
+        docPath: progressItem.path,
+        docUrl: articleUrl,
         token,
         key,
         ignoreAttachments
@@ -171,7 +176,7 @@ export async function downloadArticle(params: DownloadArticleParams): Promise<Do
     try {
       const mdImgRes = await mdImg.run(mdData, {
         dist: savePath,
-        imgDir: `./img/${uuid}`,
+        imgDir: `./img/${fixPath(uuid)}`,
         isIgnoreConsole: true,
         errorStillReturn: true,
         referer: articleUrl || '',
@@ -205,9 +210,11 @@ export async function downloadArticle(params: DownloadArticleParams): Promise<Do
       errMessage = e.url ? `${errMessage}${e.error?.message} ${e.url.slice(0, 20)}...` : `${errMessage}${e.message}`
       // 图片下载 md文档按远程图片保存
       await writeFile(saveFilePath, handleMdData(mdData, handleMdDataOptions))
-      stopProgress()
-      // throw new Error(`${errMessage}\n${errMessageList}`)
-      throw new Error(`${errMessage}`)
+      if (!ignoreResourceErrors) {
+        stopProgress()
+        // throw new Error(`${errMessage}\n${errMessageList}`)
+        throw new Error(`${errMessage}`)
+      }
     }
     stopProgress()
   }
@@ -228,7 +235,7 @@ export async function downloadArticle(params: DownloadArticleParams): Promise<Do
     mdData = fixInlineCode(mdData, htmlData)
     await writeFile(saveFilePath, handleMdData(mdData, handleMdDataOptions))
     // 保存后检查附件是否下载失败， 优先图片下载错误显示 图片下载失败直接就 throw不会走到这里
-    if (attachmentsErrInfo.length > 0) {
+    if (attachmentsErrInfo.length > 0 && !ignoreResourceErrors) {
       throw new Error(attachmentsErrInfo[0])
     }
     return {

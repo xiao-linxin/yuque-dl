@@ -28,6 +28,16 @@ export interface ICliOptions {
   convertMarkdownVideoLinks: boolean
   /** 是否禁用页脚 */
   hideFooter: boolean
+  /** 只下载指定目录节点(TOC uuid)及其子文档 */
+  catalogNode?: string
+  /** 单个附件/音视频超过该大小(MB)时只标记不下载，0 或未传表示默认 20MB */
+  maxAttachmentSize?: number | string
+  /** 指定导出子目录（相对知识库根目录，可多级） */
+  outputSubdir?: string
+  /** 忽略图片/附件/音视频下载失败（保留远程链接并继续记录文档成功） */
+  ignoreResourceErrors?: boolean
+  /** 分片导出：i/N，按顶层节点子树大小均衡分配，仅导出第 i 片 */
+  docShard?: string
 }
 
 export interface IServerCliOptions {

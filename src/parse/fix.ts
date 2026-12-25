@@ -81,7 +81,7 @@ export function fixMarkdownImage(imgList: string[], mdData: string, htmlData: st
 
 export function fixPath(dirPath: string) {
   if (!dirPath) return ''
-  const dirNameReg = /[\\/:*?"<>|\n\r]/g
+  const dirNameReg = /[\\/:*?"<>|\x00-\x1f\x7f]/g
   return removeEmojis(
     dirPath
       .replace(dirNameReg, '_')
