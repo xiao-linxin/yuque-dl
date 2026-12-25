@@ -1,5 +1,5 @@
 import { mkdir, writeFile, readFile, readdir, access, copyFile, rm } from 'node:fs/promises'
-import { dirname, join, resolve, sep } from 'node:path'
+import { dirname, join, resolve, sep, basename } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createServer } from 'vitepress'
 
@@ -24,9 +24,32 @@ const UUID_SUFFIX_RE = /_[A-Za-z0-9_-]{16}$/
 // 团队模式下单个知识库的完整侧边栏序列化大小上限，超过后侧边栏仅保留知识库与分组入口
 const TEAM_BOOK_SIDEBAR_LIMIT = 120 * 1024
 // 生成的 .vitepress/config.mjs 版本标记，旧配置会自动重新生成
-const SERVER_CONFIG_VERSION = 'yuque-dl-server-config-v4'
+const SERVER_CONFIG_VERSION = 'yuque-dl-server-config-v5'
 const SEARCH_THEME_MARKER = 'yuque-dl-search-theme'
 const SEARCH_INDEX_DIR = '_search'
+const CATALOG_DIR = '_catalog'
+
+interface ICatalogNode {
+  title: string
+  link?: string
+  children?: ICatalogNode[]
+}
+
+interface ICatalogBookEntry {
+  name: string
+  title: string
+  link: string
+  docCount: number
+  catalog: string
+}
+
+interface ICatalogManifest {
+  version: number
+  mode: 'team' | 'single'
+  rootName: string
+  rootTitle: string
+  books: ICatalogBookEntry[]
+}
 
 export async function runServer(root: string, options: IServerCliOptions) {
   const rootPath = resolve(root)
@@ -45,7 +68,7 @@ export async function runServer(root: string, options: IServerCliOptions) {
   ) {
     await createVitePressConfig(rootPath, options, hasSearchIndex)
   }
-  await setupSearchTheme(rootPath, hasSearchIndex)
+  await setupSearchTheme(rootPath, true)
   const createDevServer = async () => {
     const server = await createServer(root, {
       host: options.host,
@@ -89,10 +112,11 @@ async function createVitePressConfig(root: string, options: IServerCliOptions, h
   const vitePressConfig = join(vitepressPath, 'config.mjs')
   const title = await getTitleFromFile(join(root, 'index.md')) || bookName
   const teamMode = Boolean(options.team) || await isTeamRoot(root)
+  await resetCatalogDir(root)
   let sidebar: ISidebarItem[] | Record<string, ISidebarItem[]>
   let enableSearch = true
   if (teamMode) {
-    sidebar = await createTeamSidebar(root)
+    sidebar = await createTeamSidebar(root, title)
     enableSearch = Boolean(options.search)
   } else {
     sidebar = await createSidebarMulti(root)
@@ -100,6 +124,7 @@ async function createVitePressConfig(root: string, options: IServerCliOptions, h
     const summaryList = await readSummaryLines(join(root, 'index.md'))
     setSidebarIndex(summaryList, sidebar)
     sortSidebar(sidebar)
+    await writeSingleCatalog(root, title, sidebar)
   }
   // 存在自定义静态搜索索引时，关闭 VitePress 内置 local search，由自定义搜索弹窗接管
   if (hasSearchIndex) {
@@ -125,7 +150,7 @@ ${searchConfig}      sidebar: ${JSON.stringify(sidebar)}
       },
       server: {
         watch: {
-          ignored: ['**/public/_search/**', '**/img/**', '**/attachments/**']
+          ignored: ['**/public/_search/**', '**/public/_catalog/**', '**/img/**', '**/attachments/**']
         }
       }
     },
@@ -248,11 +273,82 @@ function toDocLink(segments: string[]) {
   return '/' + [...dirs, `${encodeURIComponent(fileName)}.html`].join('/')
 }
 
+async function resetCatalogDir(root: string) {
+  const catalogDir = join(root, 'public', CATALOG_DIR)
+  await rm(catalogDir, { recursive: true, force: true })
+  await mkdir(catalogDir, { recursive: true })
+}
+
+function sidebarItemsToCatalog(items: ISidebarItem[]): ICatalogNode[] {
+  return items.map((item) => {
+    const node: ICatalogNode = { title: item.text }
+    if ('link' in item && item.link) node.link = item.link
+    if ('items' in item && item.items?.length) {
+      node.children = sidebarItemsToCatalog(item.items)
+    }
+    return node
+  })
+}
+
+async function writeCatalogBook(
+  root: string,
+  fileName: string,
+  book: { name: string; title: string; link: string; tree: ICatalogNode[] }
+) {
+  await writeFile(
+    join(root, 'public', CATALOG_DIR, fileName),
+    JSON.stringify(book),
+    'utf8'
+  )
+}
+
+async function writeCatalogManifest(root: string, manifest: ICatalogManifest) {
+  await writeFile(
+    join(root, 'public', CATALOG_DIR, 'manifest.json'),
+    JSON.stringify(manifest, null, 2),
+    'utf8'
+  )
+}
+
+async function parseBookDocCounts(root: string): Promise<Map<string, number>> {
+  const counts = new Map<string, number>()
+  const summaryList = await readSummaryLines(join(root, 'index.md'))
+  for (const line of summaryList) {
+    const match = line.match(/^\s*-\s*\[[^\]]+\]\(([^)]+)\/index\.md\)(?:\s*[—-]\s*(\d+)\s*篇文档)?/)
+    if (!match || !match[2]) continue
+    let dir = match[1].trim()
+    try {
+      dir = decodeURIComponent(dir)
+    } catch {
+      // ignore decode error
+    }
+    counts.set(dir, Number(match[2]))
+  }
+  return counts
+}
+
+async function writeSingleCatalog(root: string, title: string, sidebar: ISidebarItem[]) {
+  const bookName = basename(root)
+  const link = '/'
+  const tree = sidebarItemsToCatalog(sidebar)
+  await writeCatalogBook(root, '0.json', { name: bookName, title, link, tree })
+  await writeCatalogManifest(root, {
+    version: 1,
+    mode: 'single',
+    rootName: title,
+    rootTitle: title,
+    books: [{ name: bookName, title, link, docCount: 0, catalog: `/${CATALOG_DIR}/0.json` }],
+  })
+}
+
 // 团队模式：侧边栏按路径前缀切分为多个知识库侧边栏，根路径展示知识库列表
-async function createTeamSidebar(root: string): Promise<Record<string, ISidebarItem[]>> {
+async function createTeamSidebar(root: string, rootTitle: string): Promise<Record<string, ISidebarItem[]>> {
   const multiSidebar: Record<string, ISidebarItem[]> = {}
   const entries = await readdir(root, { withFileTypes: true })
   const teamSummary = await readSummaryLines(join(root, 'index.md'))
+  const counts = await parseBookDocCounts(root)
+  const catalogBooks: ICatalogBookEntry[] = []
+  let catalogIndex = 0
   const teamSidebar: ISidebarItem[] = []
   for (const entry of entries) {
     if (!entry.isDirectory() || isIgnoredEntry(entry.name)) continue
@@ -269,8 +365,26 @@ async function createTeamSidebar(root: string): Promise<Record<string, ISidebarI
     ]
     setSidebarIndex(bookSummary, bookSidebar)
     sortSidebar(bookSidebar)
+
+    // 完整目录写入 _catalog 供自定义左侧栏按知识库懒加载
+    const catalogFile = `${catalogIndex}.json`
+    await writeCatalogBook(root, catalogFile, {
+      name: bookDir,
+      title: bookTitle,
+      link: bookLink,
+      tree: sidebarItemsToCatalog(bookSidebar.slice(1)),
+    })
+    catalogBooks.push({
+      name: bookDir,
+      title: bookTitle,
+      link: bookLink,
+      docCount: counts.get(bookDir) || 0,
+      catalog: `/${CATALOG_DIR}/${catalogFile}`,
+    })
+    catalogIndex++
+
     if (JSON.stringify(bookSidebar).length > TEAM_BOOK_SIDEBAR_LIMIT) {
-      // 大型知识库：侧边栏只保留知识库与分组入口，具体文档通过各分组 index.md 访问
+      // 大型知识库：VitePress 侧边栏只保留知识库与分组入口，具体文档通过自定义左侧栏懒加载目录展示
       bookSidebar = [
         { text: bookTitle, link: bookLink },
         ...await createSideBarItems(root, [bookDir], true)
@@ -284,6 +398,18 @@ async function createTeamSidebar(root: string): Promise<Record<string, ISidebarI
   setSidebarIndex(teamSummary, teamSidebar)
   sortSidebar(teamSidebar)
   multiSidebar['/'] = teamSidebar
+  const linkOrder = new Map<string, number>()
+  teamSidebar.forEach((item, idx) => {
+    if ('link' in item && item.link) linkOrder.set(item.link, idx)
+  })
+  catalogBooks.sort((a, b) => (linkOrder.get(a.link) ?? 0) - (linkOrder.get(b.link) ?? 0))
+  await writeCatalogManifest(root, {
+    version: 1,
+    mode: 'team',
+    rootName: basename(root),
+    rootTitle,
+    books: catalogBooks,
+  })
   return multiSidebar
 }
 
@@ -369,6 +495,18 @@ export async function getTitleFromFile (realFileName: string): Promise<string | 
 }
 
 // segments 为相对 root 的路径片段(含当前目录)，groupsOnly 时只保留含 index.md 的分组入口
+function sortItemsBySummary(summaryList: string[], items: ISidebarItem[]) {
+  if (items.length <= 1) return
+  const rank = new Map<ISidebarItem, number>()
+  items.forEach((item) => {
+    const idx = summaryList.findIndex(str =>
+      str.includes(`[${item.text}]`) || str.includes(`# ${item.text}`)
+    )
+    rank.set(item, idx >= 0 ? idx : Number.MAX_SAFE_INTEGER)
+  })
+  items.sort((a, b) => (rank.get(a) ?? 0) - (rank.get(b) ?? 0))
+}
+
 async function createSideBarItems (
   root: string,
   segments: string[],
@@ -414,6 +552,11 @@ async function createSideBarItems (
       }
       result.push(item)
     }
+  }
+  // 目录内按该目录 index.md 的顺序排序，使侧边栏顺序与语雀目录一致
+  const dirSummary = await readSummaryLines(join(dirPath, 'index.md'))
+  if (dirSummary.length) {
+    sortItemsBySummary(dirSummary, result)
   }
   return result
 }

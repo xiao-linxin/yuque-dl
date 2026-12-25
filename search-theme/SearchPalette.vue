@@ -16,6 +16,7 @@ const searchHint = ref('')
 const activeIndex = ref(0)
 const quickNav = ref(null)
 const quickNavError = ref('')
+const searchAvailable = ref(false)
 const inputRef = ref(null)
 const bodyRef = ref(null)
 
@@ -161,7 +162,7 @@ function runCommand(cmd) {
 }
 
 function openPalette() {
-  if (isOpen.value) return
+  if (isOpen.value || !searchAvailable.value) return
   isOpen.value = true
   scopeOpen.value = false
   loadQuickNav()
@@ -544,7 +545,6 @@ function onGlobalKeydown(event) {
     openPalette()
   }
 }
-
 watch([query, scope], ([value]) => {
   activeIndex.value = 0
   if (isCommandMode.value) {
@@ -563,18 +563,30 @@ watch(activeIndex, () => {
   })
 })
 
-onMounted(() => {
+function onOpenSearchEvent() {
+  openPalette()
+}
+
+onMounted(async () => {
   window.addEventListener('keydown', onGlobalKeydown)
+  window.addEventListener('ydl-open-search', onOpenSearchEvent)
+  try {
+    const res = await fetch(assetUrl('manifest.json'))
+    if (res.ok) searchAvailable.value = true
+  } catch {
+    // no search index built yet
+  }
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onGlobalKeydown)
+  window.removeEventListener('ydl-open-search', onOpenSearchEvent)
   clearTimeout(debounceTimer)
 })
 </script>
 
 <template>
-  <button class="ydl-search-trigger" type="button" aria-label="搜索文档 (Ctrl+J)" @click="openPalette">
+  <button v-if="searchAvailable" class="ydl-search-trigger" type="button" aria-label="搜索文档 (Ctrl+J)" @click="openPalette">
     <span class="ydl-search-trigger-icon" v-html="icons.search"></span>
     <span class="ydl-search-trigger-text">搜索</span>
     <kbd class="ydl-kbd">Ctrl J</kbd>
