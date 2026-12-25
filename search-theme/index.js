@@ -5,6 +5,7 @@ import SearchPalette from './SearchPalette.vue'
 import OutlineToggle from './OutlineToggle.vue'
 import YuqueOutline from './YuqueOutline.vue'
 import YuqueSidebar from './YuqueSidebar.vue'
+import SheetEnhancer from './SheetEnhancer.vue'
 import './custom.css'
 
 export default {
@@ -14,6 +15,7 @@ export default {
       'nav-bar-content-after': () => [h(SearchPalette), h(OutlineToggle)],
       'sidebar-nav-before': () => h(YuqueSidebar),
       'aside-top': () => h(YuqueOutline),
+      'layout-bottom': () => h(SheetEnhancer),
     })
   },
 }

@@ -7,6 +7,17 @@ const headings = ref([])
 const activeId = ref('')
 let ticking = false
 
+function isSheetHeading(el) {
+  const next = el.nextElementSibling
+  if (!next || next.tagName !== 'TABLE') return false
+  const ths = Array.from(next.querySelectorAll('thead tr th'))
+  if (ths.length < 2) return false
+  if ((ths[0].textContent || '').trim() !== '') return false
+  if (!/^[A-Z]{1,2}$/.test((ths[1].textContent || '').trim())) return false
+  const firstCell = next.querySelector('tbody tr td')
+  return !!(firstCell && /^\d+$/.test((firstCell.textContent || '').trim()))
+}
+
 function extractHeadings() {
   const root = document.querySelector('.vp-doc')
   if (!root) {
@@ -17,6 +28,7 @@ function extractHeadings() {
   const nodes = Array.from(root.querySelectorAll('h2, h3, h4, h5, h6'))
   const items = []
   for (const el of nodes) {
+    if (isSheetHeading(el)) continue
     const id = el.id || ''
     if (!id) continue
     const clone = el.cloneNode(true)

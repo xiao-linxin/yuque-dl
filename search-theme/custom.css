@@ -360,3 +360,268 @@ html.yq-no-outline .VPDoc .aside {
   color: var(--yq-text-caption);
   font-size: 12px;
 }
+
+/* Spreadsheet viewer (Yuque sheet style) */
+.vp-doc.yq-has-sheet .yq-sheet-viewer {
+  margin: 16px 0 24px;
+  font-family: "Chinese Quote", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  color: var(--yq-text);
+}
+html.yq-no-outline .vp-doc.yq-has-sheet .yq-sheet-viewer {
+  margin-left: -50px;
+  margin-right: -50px;
+}
+@media (max-width: 767px) {
+  html.yq-no-outline .vp-doc.yq-has-sheet .yq-sheet-viewer {
+    margin-left: -20px;
+    margin-right: -20px;
+  }
+}
+.yq-sheet-toolbar {
+  display: flex;
+  align-items: center;
+  height: 40px;
+  padding: 0 8px;
+  background: #fafafa;
+  border-top: 1px solid var(--yq-border-strong);
+  border-bottom: 1px solid var(--yq-border-strong);
+}
+.yq-sheet-toolbar-group {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.yq-sheet-tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--yq-text-body);
+  cursor: default;
+}
+.yq-sheet-tool:hover {
+  background: var(--yq-hover);
+}
+.yq-sheet-tool-sep {
+  width: 1px;
+  height: 16px;
+  margin: 0 4px;
+  background: var(--yq-border-strong);
+}
+.yq-sheet-panel[hidden] {
+  display: none !important;
+}
+.yq-sheet-grid-wrap {
+  height: clamp(360px, 62vh, 720px);
+  overflow: auto;
+  background: #fff;
+  scrollbar-width: thin;
+  scrollbar-color: var(--yq-border-strong) transparent;
+}
+.yq-sheet-grid-wrap::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+.yq-sheet-grid-wrap::-webkit-scrollbar-thumb {
+  border-radius: 4px;
+  background: var(--yq-border-strong);
+}
+.vp-doc .yq-sheet-table {
+  display: table !important;
+  width: 100%;
+  margin: 0 !important;
+  border-collapse: separate !important;
+  border-spacing: 0 !important;
+  table-layout: auto;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.vp-doc .yq-sheet-table tr,
+.vp-doc .yq-sheet-table tr:nth-child(2n) {
+  border: none !important;
+  background: transparent !important;
+}
+.vp-doc .yq-sheet-table th,
+.vp-doc .yq-sheet-table td {
+  min-width: 0;
+  padding: 4px 8px;
+  border: none;
+  border-right: 1px solid #e0e2e1;
+  border-bottom: 1px solid #e0e2e1;
+  border-radius: 0;
+  background: #fff;
+  color: var(--yq-text);
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.5;
+  text-align: left;
+  vertical-align: middle;
+}
+.vp-doc .yq-sheet-table .yq-sheet-corner {
+  position: sticky;
+  top: 0;
+  left: 0;
+  z-index: 3;
+  width: 44px;
+  min-width: 44px;
+  max-width: 44px;
+  height: 24px;
+  padding: 0;
+  background: #f5f6f7 !important;
+  border-right: 1px solid #e0e2e1;
+  border-bottom: 1px solid #e0e2e1;
+}
+.vp-doc .yq-sheet-table .yq-sheet-colhead {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  height: 24px;
+  padding: 0 8px;
+  background: #f5f6f7 !important;
+  color: #585a5a !important;
+  font-size: 12px !important;
+  line-height: 24px;
+  text-align: center !important;
+  border-right: 1px solid #e0e2e1;
+  border-bottom: 1px solid #e0e2e1;
+  min-width: 120px;
+}
+.vp-doc .yq-sheet-table .yq-sheet-rowhead {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  width: 44px;
+  min-width: 44px;
+  max-width: 44px;
+  padding: 0;
+  background: #f5f6f7 !important;
+  color: #585a5a !important;
+  font-size: 12px !important;
+  line-height: 1.5;
+  text-align: center !important;
+  border-right: 1px solid #e0e2e1;
+  border-bottom: 1px solid #e0e2e1;
+}
+.vp-doc .yq-sheet-table .yq-sheet-cell {
+  min-width: 150px;
+  max-width: 360px;
+  height: 30px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  cursor: cell;
+}
+.vp-doc .yq-sheet-table .yq-sheet-cell p {
+  margin: 0 !important;
+  color: inherit;
+  font-size: 14px !important;
+  line-height: 1.5 !important;
+}
+.vp-doc .yq-sheet-table .yq-sheet-cell a {
+  color: var(--yq-link);
+  text-decoration: none;
+}
+.vp-doc .yq-sheet-table .yq-sheet-cell a:hover {
+  text-decoration: underline;
+}
+.vp-doc .yq-sheet-table .yq-sheet-cell img {
+  max-width: 100%;
+  max-height: 90px;
+  border-radius: 4px;
+  vertical-align: middle;
+}
+.vp-doc .yq-sheet-table .yq-sheet-cell.selected,
+.vp-doc .yq-sheet-table .yq-sheet-colhead.selected,
+.vp-doc .yq-sheet-table .yq-sheet-rowhead.selected {
+  background: rgba(17, 124, 238, 0.08) !important;
+}
+.vp-doc .yq-sheet-table .yq-sheet-cell.active {
+  background: rgba(17, 124, 238, 0.06) !important;
+  box-shadow: inset 0 0 0 2px #117cee;
+}
+.yq-sheet-footer {
+  display: flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 8px;
+  background: #fafafa;
+  border-top: 1px solid var(--yq-border-strong);
+  color: var(--yq-text);
+  font-size: 12px;
+}
+.yq-sheet-footer-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  color: var(--yq-text-body);
+}
+.yq-sheet-tabs {
+  display: flex;
+  align-items: stretch;
+  height: 32px;
+}
+.yq-sheet-tab {
+  height: 32px;
+  padding: 0 16px;
+  border: none;
+  background: transparent;
+  color: var(--yq-text);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 32px;
+  cursor: pointer;
+}
+.yq-sheet-tab:hover {
+  color: #117cee;
+}
+.yq-sheet-tab.active {
+  color: #117cee;
+  font-weight: 500;
+  background: #fafafa;
+}
+.yq-sheet-status {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-left: auto;
+  color: var(--yq-text-body);
+  font-size: 12px;
+}
+.yq-sheet-zoom {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.dark .yq-sheet-toolbar,
+.dark .yq-sheet-footer {
+  background: var(--vp-c-bg-soft);
+}
+.dark .yq-sheet-grid-wrap,
+.dark .vp-doc .yq-sheet-table th,
+.dark .vp-doc .yq-sheet-table td {
+  background: var(--vp-c-bg);
+}
+.dark .vp-doc .yq-sheet-table .yq-sheet-corner,
+.dark .vp-doc .yq-sheet-table .yq-sheet-colhead,
+.dark .vp-doc .yq-sheet-table .yq-sheet-rowhead {
+  background: var(--vp-c-bg-soft) !important;
+}
+
+/* Hide VitePress mobile/tablet local nav bar on desktop (Yuque has no "On this page" bar) */
+@media (min-width: 960px) {
+  .VPLocalNav {
+    display: none !important;
+  }
+}
+.yq-sheet-grid-wrap {
+  height: clamp(360px, calc(100vh - 250px), 760px);
+}
+.VPDoc .content:has(.yq-has-sheet) {
+  padding-bottom: 24px !important;
+}
