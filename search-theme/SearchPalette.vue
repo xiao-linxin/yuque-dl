@@ -1,13 +1,15 @@
 <script setup>
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
-import { useData, useRouter, withBase } from 'vitepress'
+import { useData, useRouter, useRoute, withBase } from 'vitepress'
 
 const { site } = useData()
 const router = useRouter()
+const route = useRoute()
 
 const isOpen = ref(false)
 const query = ref('')
 const scope = ref('')
+const scopeTouched = ref(false)
 const scopeOpen = ref(false)
 const loading = ref(false)
 const results = ref([])
@@ -32,15 +34,66 @@ const books = computed(() => quickNav.value?.books || [])
 const recent = computed(() => quickNav.value?.recent || [])
 const indexedBooks = computed(() => books.value.filter(book => book.indexed))
 const rootTitle = computed(() => quickNav.value?.rootName || site.value.title || '搜索')
+const scopeBook = computed(() => scope.value ? books.value.find(item => item.name === scope.value) || null : null)
+const scopeBookTitle = computed(() => scopeBook.value?.title || scope.value)
+const scopedRecent = computed(() => {
+  if (!scope.value) return []
+  return quickNav.value?.recentByBook?.[scope.value] || []
+})
 const scopeTitle = computed(() => {
   if (!scope.value) return rootTitle.value
-  const book = books.value.find(item => item.name === scope.value)
+  const book = scopeBook.value
   return book ? `${rootTitle.value} / ${book.title}` : rootTitle.value
 })
+
+function safeDecode(value) {
+  try {
+    return decodeURIComponent(String(value ?? ''))
+  } catch {
+    return String(value ?? '')
+  }
+}
+
+function normalizePath(raw) {
+  let p = safeDecode(raw || '/')
+  p = p.replace(/[?#].*$/, '')
+  if (!p.startsWith('/')) p = '/' + p
+  p = p.replace(/\/index\.(?:html|md)$/i, '/')
+  p = p.replace(/\.html$/i, '')
+  if (p.length > 1) p = p.replace(/\/+$/, '')
+  return p || '/'
+}
+
+const basePrefix = computed(() => (site.value.base || '/').replace(/\/+$/, ''))
+const currentPath = computed(() => {
+  let p = safeDecode(String(route.path || '/'))
+  const base = basePrefix.value
+  if (base && p.startsWith(base)) p = p.slice(base.length) || '/'
+  return normalizePath(p)
+})
+const currentPageBook = computed(() => {
+  if (!quickNav.value || quickNav.value.mode === 'single') return null
+  const path = currentPath.value
+  let matched = null
+  let matchedLen = -1
+  for (const book of books.value) {
+    if (!book.link || book.link === '/') continue
+    const bookPath = normalizePath(book.link)
+    if ((path === bookPath || path.startsWith(bookPath + '/')) && bookPath.length > matchedLen) {
+      matched = book
+      matchedLen = bookPath.length
+    }
+  }
+  return matched
+})
+
 const isCommandMode = computed(() => query.value.trimStart().startsWith('>'))
 const noResultMessage = computed(() => {
   const raw = query.value.trim()
   if (!raw) return ''
+  if (scope.value && scopeBook.value && !scopeBook.value.indexed) {
+    return `「${scopeBook.value.title}」尚未构建搜索索引`
+  }
   if (raw.length === 1 && CJK_CHAR_RE.test(raw)) {
     return '单个汉字暂不支持全文检索，请输入至少两个汉字'
   }
@@ -50,6 +103,7 @@ const noResultMessage = computed(() => {
 const icons = {
   search: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>',
   book: '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5z"></path><path d="M4 5.5v15A2.5 2.5 0 0 1 6.5 18H20"></path><path d="M8 7h8"></path></svg>',
+  team: '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.2"></circle><path d="M5 20a7 7 0 0 1 14 0"></path></svg>',
   doc: '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h8l4 4v14H6z"></path><path d="M14 3v4h4"></path><path d="M9 12h6M9 16h6"></path></svg>',
   home: '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m3 10 9-7 9 7"></path><path d="M5 9v11h14V9"></path></svg>',
   theme: '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path></svg>',
@@ -95,7 +149,16 @@ const selectable = computed(() => {
     return filteredCommands.value.map(cmd => ({ type: 'command', cmd }))
   }
   if (!query.value.trim()) {
-    const items = [{ type: 'page', link: '/', title: '知识库总览' }]
+    const items = []
+    if (scope.value) {
+      items.push({ type: 'page', link: scopeBook.value?.link || '/' })
+      items.push({ type: 'page', link: '/' })
+      for (const doc of scopedRecent.value) {
+        items.push({ type: 'recent', doc })
+      }
+      return items
+    }
+    items.push({ type: 'page', link: '/' })
     for (const book of books.value) {
       items.push({ type: 'book', book })
     }
@@ -161,11 +224,25 @@ function runCommand(cmd) {
   cmd.run()
 }
 
+function applyDefaultScope() {
+  const book = currentPageBook.value
+  scope.value = book ? book.name : ''
+  scopeTouched.value = false
+}
+
 function openPalette() {
   if (isOpen.value || !searchAvailable.value) return
   isOpen.value = true
   scopeOpen.value = false
-  loadQuickNav()
+  const navPromise = loadQuickNav()
+  applyDefaultScope()
+  if (navPromise && typeof navPromise.then === 'function') {
+    navPromise.then(() => {
+      if (isOpen.value && !scopeTouched.value) {
+        applyDefaultScope()
+      }
+    })
+  }
   nextTick(() => {
     inputRef.value?.focus()
   })
@@ -177,6 +254,8 @@ function openPalette() {
 function closePalette() {
   isOpen.value = false
   scopeOpen.value = false
+  scope.value = ''
+  scopeTouched.value = false
   clearTimeout(debounceTimer)
   searchSeq++
   loading.value = false
@@ -233,6 +312,7 @@ function loadPagefind() {
 
 function scheduleSearch(value) {
   clearTimeout(debounceTimer)
+  searchSeq++
   const trimmed = String(value || '').trim()
   if (!trimmed || trimmed.startsWith('>')) {
     loading.value = false
@@ -465,6 +545,7 @@ function sanitizeExcerptHtml(html) {
 
 function selectScope(name) {
   scope.value = name
+  scopeTouched.value = true
   scopeOpen.value = false
   nextTick(() => {
     inputRef.value?.focus()
@@ -476,6 +557,14 @@ function selectScope(name) {
 
 function toggleScope() {
   scopeOpen.value = !scopeOpen.value
+}
+
+function onRootCrumbClick() {
+  if (scope.value) {
+    selectScope('')
+  } else {
+    toggleScope()
+  }
 }
 
 function moveActive(delta) {
@@ -502,6 +591,13 @@ function activateActive(event) {
 
 function onInputKeydown(event) {
   if (event.isComposing) return
+  if (event.key === 'Backspace' && query.value === '' && scope.value) {
+    event.preventDefault()
+    scope.value = ''
+    scopeTouched.value = true
+    scopeOpen.value = false
+    return
+  }
   if (event.key === 'ArrowDown') {
     event.preventDefault()
     moveActive(1)
@@ -599,10 +695,18 @@ onBeforeUnmount(() => {
           <div class="ydl-search-head">
             <span class="ydl-search-head-icon" v-html="icons.search"></span>
             <div class="ydl-scope-wrap">
-              <button class="ydl-scope-btn" type="button" title="切换搜索范围" @click.stop="toggleScope">
-                <span class="ydl-scope-text">{{ scopeTitle }}</span>
-                <span class="ydl-scope-sep">/</span>
-              </button>
+              <div class="ydl-breadcrumb">
+                <button class="ydl-crumb-btn" type="button" title="切换搜索范围" @click.stop="onRootCrumbClick">
+                  {{ rootTitle }}
+                </button>
+                <span class="ydl-crumb-sep">/</span>
+                <template v-if="scope">
+                  <button class="ydl-crumb-btn" type="button" title="切换知识库" @click.stop="toggleScope">
+                    {{ scopeBookTitle }}
+                  </button>
+                  <span class="ydl-crumb-sep">/</span>
+                </template>
+              </div>
               <div v-if="scopeOpen" class="ydl-scope-menu" @mousedown.stop>
                 <button
                   class="ydl-scope-item"
@@ -610,8 +714,8 @@ onBeforeUnmount(() => {
                   type="button"
                   @click="selectScope('')"
                 >
-                  <span>全部知识库</span>
-                  <span class="ydl-scope-item-extra">{{ rootTitle }}</span>
+                  <span>{{ rootTitle }}（团队）</span>
+                  <span class="ydl-scope-item-extra">全部知识库</span>
                 </button>
                 <button
                   v-for="book in indexedBooks"
@@ -639,7 +743,7 @@ onBeforeUnmount(() => {
               @focus="scopeOpen = false"
             />
             <span v-if="loading" class="ydl-spinner" aria-hidden="true"></span>
-            <span class="ydl-head-hint">↑↓ 切换内容</span>
+            <button class="ydl-head-hint" type="button" title="切换搜索范围" @click.stop="toggleScope">↑↓ 切换内容</button>
           </div>
 
           <div ref="bodyRef" class="ydl-search-body">
@@ -661,51 +765,99 @@ onBeforeUnmount(() => {
             </template>
 
             <template v-else-if="!query.trim()">
-              <div class="ydl-section-title">页面</div>
-              <a
-                class="ydl-row"
-                :class="{ active: activeIndex === 0 }"
-                :href="toHref('/')"
-                @mousemove="activeIndex = 0"
-                @click.prevent="openLink('/', $event)"
-              >
-                <span class="ydl-row-icon" v-html="icons.home"></span>
-                <span class="ydl-row-title">知识库总览</span>
-                <span class="ydl-row-extra">{{ rootTitle }}</span>
-              </a>
-
-              <div class="ydl-section-title">知识库</div>
-              <a
-                v-for="(book, idx) in books"
-                :key="book.name"
-                class="ydl-row"
-                :class="{ active: activeIndex === 1 + idx }"
-                :href="toHref(book.link)"
-                @mousemove="activeIndex = 1 + idx"
-                @click.prevent="openLink(book.link, $event)"
-              >
-                <span class="ydl-row-icon" v-html="icons.book"></span>
-                <span class="ydl-row-title">{{ book.title }}</span>
-                <span class="ydl-row-extra" :class="{ muted: !book.indexed }">
-                  {{ book.indexed ? `${book.docCount} 篇` : '未建索引' }}
-                </span>
-              </a>
-
-              <template v-if="recent.length">
-                <div class="ydl-section-title">最近更新</div>
+              <template v-if="scope">
+                <div class="ydl-section-title">页面</div>
                 <a
-                  v-for="(doc, idx) in recent"
-                  :key="doc.link"
-                  class="ydl-row ydl-row-recent"
-                  :class="{ active: activeIndex === 1 + books.length + idx }"
-                  :href="toHref(doc.link)"
-                  @mousemove="activeIndex = 1 + books.length + idx"
-                  @click.prevent="openLink(doc.link, $event)"
+                  class="ydl-row"
+                  :class="{ active: activeIndex === 0 }"
+                  :href="toHref(scopeBook?.link || '/')"
+                  @mousemove="activeIndex = 0"
+                  @click.prevent="openLink(scopeBook?.link || '/', $event)"
                 >
-                  <span class="ydl-row-icon" v-html="icons.doc"></span>
-                  <span class="ydl-row-title">{{ doc.title }}</span>
-                  <span class="ydl-row-extra">{{ doc.book }} · {{ doc.updated }}</span>
+                  <span class="ydl-row-icon" v-html="icons.home"></span>
+                  <span class="ydl-row-title">知识库首页</span>
+                  <span class="ydl-row-extra">{{ scopeBookTitle }}</span>
                 </a>
+                <a
+                  class="ydl-row"
+                  :class="{ active: activeIndex === 1 }"
+                  :href="toHref('/')"
+                  @mousemove="activeIndex = 1"
+                  @click.prevent="openLink('/', $event)"
+                >
+                  <span class="ydl-row-icon" v-html="icons.team"></span>
+                  <span class="ydl-row-title">{{ rootTitle }}</span>
+                  <span class="ydl-row-extra">团队首页</span>
+                </a>
+
+                <template v-if="scopedRecent.length">
+                  <div class="ydl-section-title">文档</div>
+                  <a
+                    v-for="(doc, idx) in scopedRecent"
+                    :key="doc.link"
+                    class="ydl-row ydl-row-recent"
+                    :class="{ active: activeIndex === 2 + idx }"
+                    :href="toHref(doc.link)"
+                    @mousemove="activeIndex = 2 + idx"
+                    @click.prevent="openLink(doc.link, $event)"
+                  >
+                    <span class="ydl-row-icon" v-html="icons.doc"></span>
+                    <span class="ydl-row-title">{{ doc.title }}</span>
+                    <span class="ydl-row-extra">{{ doc.updated }}</span>
+                  </a>
+                </template>
+                <div v-else class="ydl-empty">
+                  {{ scopeBook && !scopeBook.indexed ? '该知识库尚未构建搜索索引' : '暂无最近文档' }}
+                </div>
+              </template>
+
+              <template v-else>
+                <div class="ydl-section-title">页面</div>
+                <a
+                  class="ydl-row"
+                  :class="{ active: activeIndex === 0 }"
+                  :href="toHref('/')"
+                  @mousemove="activeIndex = 0"
+                  @click.prevent="openLink('/', $event)"
+                >
+                  <span class="ydl-row-icon" v-html="icons.home"></span>
+                  <span class="ydl-row-title">知识库总览</span>
+                  <span class="ydl-row-extra">{{ rootTitle }}</span>
+                </a>
+
+                <div class="ydl-section-title">知识库</div>
+                <a
+                  v-for="(book, idx) in books"
+                  :key="book.name"
+                  class="ydl-row"
+                  :class="{ active: activeIndex === 1 + idx }"
+                  :href="toHref(book.link)"
+                  @mousemove="activeIndex = 1 + idx"
+                  @click.prevent="openLink(book.link, $event)"
+                >
+                  <span class="ydl-row-icon" v-html="icons.book"></span>
+                  <span class="ydl-row-title">{{ book.title }}</span>
+                  <span class="ydl-row-extra" :class="{ muted: !book.indexed }">
+                    {{ book.indexed ? `${book.docCount} 篇` : '未建索引' }}
+                  </span>
+                </a>
+
+                <template v-if="recent.length">
+                  <div class="ydl-section-title">最近更新</div>
+                  <a
+                    v-for="(doc, idx) in recent"
+                    :key="doc.link"
+                    class="ydl-row ydl-row-recent"
+                    :class="{ active: activeIndex === 1 + books.length + idx }"
+                    :href="toHref(doc.link)"
+                    @mousemove="activeIndex = 1 + books.length + idx"
+                    @click.prevent="openLink(doc.link, $event)"
+                  >
+                    <span class="ydl-row-icon" v-html="icons.doc"></span>
+                    <span class="ydl-row-title">{{ doc.title }}</span>
+                    <span class="ydl-row-extra">{{ doc.book }} · {{ doc.updated }}</span>
+                  </a>
+                </template>
               </template>
             </template>
 
@@ -833,6 +985,35 @@ onBeforeUnmount(() => {
   position: relative;
   flex: none;
 }
+.ydl-breadcrumb {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.ydl-crumb-btn {
+  max-width: 180px;
+  padding: 4px 4px;
+  overflow: hidden;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--vp-c-text-2);
+  font-size: 14px;
+  line-height: 22px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.ydl-crumb-btn:hover {
+  background: var(--vp-c-bg-soft);
+  color: var(--vp-c-text-1);
+}
+.ydl-crumb-sep {
+  flex: none;
+  margin: 0 1px;
+  color: var(--vp-c-text-3);
+  font-size: 14px;
+}
 .ydl-scope-btn {
   display: inline-flex;
   align-items: center;
@@ -920,9 +1101,16 @@ onBeforeUnmount(() => {
   padding: 1px 6px;
   border: 1px solid var(--vp-c-divider);
   border-radius: 4px;
+  background: transparent;
   color: var(--vp-c-text-3);
   font-size: 11px;
+  line-height: 1.6;
   white-space: nowrap;
+  cursor: pointer;
+}
+.ydl-head-hint:hover {
+  background: var(--vp-c-bg-soft);
+  color: var(--vp-c-text-2);
 }
 .ydl-spinner {
   flex: none;

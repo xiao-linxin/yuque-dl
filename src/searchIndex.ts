@@ -44,6 +44,7 @@ interface IIndexStats {
   docCount: number
   skipped: number
   recent: Array<IRecentItem & { timestamp: number }>
+  recentByBook: Map<string, Array<IRecentItem & { timestamp: number }>>
 }
 
 export async function runSearchIndex(rootArg: string, options: ISearchIndexCliOptions) {
@@ -94,7 +95,7 @@ export async function runSearchIndex(rootArg: string, options: ISearchIndexCliOp
   if (!index) {
     throw new Error(`无法创建 Pagefind 索引: ${JSON.stringify(errors || [])}`)
   }
-  const stats: IIndexStats = { docCount: 0, skipped: 0, recent: [] }
+  const stats: IIndexStats = { docCount: 0, skipped: 0, recent: [], recentByBook: new Map() }
 
   try {
     if (teamMode) {
@@ -149,6 +150,13 @@ export async function runSearchIndex(rootArg: string, options: ISearchIndexCliOp
     .sort((a, b) => b.timestamp - a.timestamp)
     .slice(0, 8)
     .map(({ timestamp, ...rest }) => rest)
+  const recentByBook: Record<string, IRecentItem[]> = {}
+  for (const [bookName, list] of stats.recentByBook.entries()) {
+    recentByBook[bookName] = list
+      .sort((a, b) => b.timestamp - a.timestamp)
+      .slice(0, 10)
+      .map(({ timestamp, ...rest }) => rest)
+  }
   const builtAt = new Date().toISOString()
   const quickNav = {
     version: 1,
@@ -159,6 +167,7 @@ export async function runSearchIndex(rootArg: string, options: ISearchIndexCliOp
     indexedBooks: teamMode ? indexedBooks : [rootName],
     books,
     recent,
+    recentByBook,
   }
   const manifest = {
     version: 1,
@@ -408,23 +417,14 @@ async function indexOneDoc(
     await writeFile(join(textDir, `${docId}.txt`), storedText, 'utf8')
     stats.docCount++
     options.onProgress(stats.docCount)
-    if (stats.recent.length < 50) {
-      stats.recent.push({
-        title,
-        link: url,
-        book: bookTitle,
-        updated,
-        timestamp: updatedTimestamp,
-      })
-    } else {
-      let minIndex = 0
-      for (let i = 1; i < stats.recent.length; i++) {
-        if (stats.recent[i].timestamp < stats.recent[minIndex].timestamp) minIndex = i
-      }
-      if (updatedTimestamp > stats.recent[minIndex].timestamp) {
-        stats.recent[minIndex] = { title, link: url, book: bookTitle, updated, timestamp: updatedTimestamp }
-      }
+    const recentItem = { title, link: url, book: bookTitle, updated, timestamp: updatedTimestamp }
+    pushRecentList(stats.recent, recentItem, 50)
+    let bookRecent = stats.recentByBook.get(bookName)
+    if (!bookRecent) {
+      bookRecent = []
+      stats.recentByBook.set(bookName, bookRecent)
     }
+    pushRecentList(bookRecent, recentItem, 12)
   } catch (err) {
     console.warn(`[search-index] skipped ${toPosix(relative(root, fullPath))}:`, err?.message || err)
     stats.skipped++
@@ -433,6 +433,24 @@ async function indexOneDoc(
 
 function isIgnoredDir(name: string) {
   return IGNORED_DIRS.has(name) || name.startsWith('.')
+}
+
+function pushRecentList(
+  list: Array<IRecentItem & { timestamp: number }>,
+  item: IRecentItem & { timestamp: number },
+  limit: number
+) {
+  if (list.length < limit) {
+    list.push(item)
+    return
+  }
+  let minIndex = 0
+  for (let i = 1; i < list.length; i++) {
+    if (list[i].timestamp < list[minIndex].timestamp) minIndex = i
+  }
+  if (item.timestamp > list[minIndex].timestamp) {
+    list[minIndex] = item
+  }
 }
 
 // 中文按相邻二元切词(bigram)，英文/数字按词切分；索引与查询端使用同一套规则
